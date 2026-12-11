@@ -1,5 +1,15 @@
 # Work Plan Archive
 
+## 2026-12-11 — 투구 폼 분석 연계 설계 1차
+
+- 기존 분석 화면의 착지 확인과 근거 이미지를 활용하는 방향을 확정했다. 요약 JSON, 투수 연결, 기존 백업 호환은 [연계 설계](pitch-form-integration.md)에 기록했다.
+
+## 2026-07-18 — Android TWA 프로젝트 생성 1차
+
+- `fe558f5`에서 TWA 래퍼 생성 및 커밋 완료. `assembleDebug`와 로컬 서명 지문 대조 통과.
+- 패키지 `com.baseballlabsnc.app`, 호스트 `www.baseballlabsnc.com`. 원본 웹앱은 공용으로 사용한다.
+- 서명 APK/AAB와 실기기 검증은 후속으로 유지한다. 상세는 [구현 계획](../superpowers/plans/2026-07-07-android-twa-project-plan.md) 및 커밋 `fe558f5`의 워크플랜 참조.
+
 ## 2026-06-07 — 신규 선수 등록 키 필수 표시·검증 브라우저 실사용 확인 1차
 - Result: Step 2 브라우저 실사용 확인 완료. BLOCKER/MAJOR/MINOR/NIT 0건.
 - Owner: 총괄 Codex 직접 수행.

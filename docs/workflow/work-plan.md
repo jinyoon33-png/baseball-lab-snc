@@ -1,138 +1,60 @@
 0. 현재 활성 티켓
-- 활성 티켓: `Android TWA 프로젝트 생성 1차`
-- 현재 단계: `[Step 3. 구현·보안 검증·커밋 완료]`
-- 담당: 코드 담당 에이전트가 `android/**` 생성 작업을 수행하고, 총괄 Codex가 결과를 직접 검토한다. 필요 시 보안 담당 에이전트가 secrets/build output 커밋 위험을 읽기 전용 점검한다.
-- 배경: TWA signing key와 `site/.well-known/assetlinks.json` 준비가 완료됐고, Bubblewrap doctor 기준 JDK 17·Android SDK 로컬 환경도 준비됐다.
-- 전략: `site/`를 복사하지 않는다. Android 앱은 `https://www.baseballlabsnc.com/manifest.webmanifest`와 `https://www.baseballlabsnc.com/`를 여는 TWA wrapper로 만든다.
-- 상세 계획: `docs/superpowers/plans/2026-07-07-android-twa-project-plan.md`를 기준으로 한다.
+- 활성 티켓: `웹 UI/UX 1차 — 투구 폼 기록 가져오기·선수 연결`
+- 현재 단계: [Step 3. 사용자 검수 완료·운영 배포 진행]
+- 담당: 코드 담당 에이전트 구현, 보안 담당 에이전트와 QA 담당 에이전트 독립 검증, 총괄 Codex 최종 검토.
+- 이번 티켓 = 후속 큐의 투구 폼 분석 연계 2번.
 
-0-0. 요청 요약
-- 목적: 기존 웹앱 core(`site/`)를 유지하면서 Android 앱 출시용 TWA 프로젝트를 `android/**` 아래에 생성한다.
-- package name: `com.baseballlabsnc.app`.
-- manifest URL: `https://www.baseballlabsnc.com/manifest.webmanifest`.
-- signing key: `.local-secrets/android/baseballlabsnc-release.jks`를 사용하되 비밀번호와 keystore는 절대 커밋하지 않는다.
+## 1. 요청 요약
+투수 카드의 `투구 폼 기록`에서 확인된 요약을 가져와 선수에게 저장한다. 토스에서 참고한 짧은 문구와 화면별 대표 버튼을 Baseball Lab의 네이비 톤으로 적용한다.
 
-0-0-1. 대상 파일
-- 수정 허용: `android/**`, `docs/workflow/work-plan.md`, `docs/superpowers/plans/2026-07-07-android-twa-project-plan.md`.
-- 읽기 허용: `site/manifest.webmanifest`, `site/.well-known/assetlinks.json`, `.local-secrets/android/**`, `site/app.js`, `site/data.js`.
-- 수정 금지: `site/**`, `.local-secrets/**`, `docs/evidence/**`, `docs/security/**`.
+## 2. 대상 파일
+`site/index.html`, `site/app.html`, `site/app.js`, `site/style.css`, `site/privacy.html`, 필요한 연계 모듈·테스트. 측정 규칙은 [연계 설계](pitch-form-integration.md) 참조.
 
-0-0-2. 구현 범위
-- Bubblewrap 기반 TWA Android project를 생성한다.
-- 기존 `site/` 파일을 Android 프로젝트에 복사하지 않는다.
-- build output, APK/AAB, `.jks`, password 파일이 `android/**` 또는 git tracked 영역에 들어오지 않도록 한다.
-- Play Console 업로드와 Play App Signing fingerprint 교체는 이번 티켓 범위 밖이다.
+## 3. 구현 범위
+- `요약 가져오기 → 선수·내용 확인 → 저장`. 최근 기록, 상세 접기와 개별 삭제를 제공한다.
+- 기존 선수별 저장 구조에 선택 필드를 추가하고, 연계 설계에 따라 백업 v1과 v2를 구분한다. 백업과 복원 한도(선수 수·파일 크기·기록 수)가 서로 맞아 실제 내보낸 데이터가 복원되는지 확인한다.
+- 업로드 대신 사용자 기기에서 선택한 파일을 읽고, 투수 ID는 저장 직전 현재 목록에서 재확인한다.
 
-0-0-3. 정적 검증 명령
-- `NPM_CONFIG_CACHE=/tmp/baseball-lab-npm-cache npx @bubblewrap/cli doctor`
-- `python3 -m json.tool site/.well-known/assetlinks.json`
-- `node --check site/app.js`
-- `node --check site/data.js`
-- `git diff -- site`
-- `git status --short --ignored .local-secrets android site/.well-known`
-- `git diff --check`
+## 4. 정적 검증 명령
+`node --check site/app.js`, `node --check site/data.js`, 추가 요약 호환 테스트, `git diff --check`. [공통 검증](../security/verify-common.md) 참고.
 
-0-0-4. 완료 조건
-- `android/**`에 TWA wrapper project가 존재한다.
-- `site/**` 변경 0건.
-- `.local-secrets/**`, keystore, password, APK/AAB가 커밋 대상에 포함되지 않는다.
-- Bubblewrap doctor PASS.
-- generated Android project가 최소 validate/build 가능한 상태임을 확인한다.
+## 5. 완료 조건
+- 실제 분석 파일 미리보기·투수 지정·저장·재접속·개별 삭제, 취소·중복·잘못된 파일·저장 실패 처리 확인.
+- 새 브라우저 프로필에서 구버전 백업과 폼 기록 포함 백업을 각각 복원한다. 기존 선수·스케줄·워크로드·구속/RPM과 폼 기록을 확인한다.
+- 390px·1280px의 라이트/다크에서 대표 버튼과 오류 표시, 엔터/탭 이동, 화면 넘침을 확인한다.
 
-0-0-5. 이슈 분류 기준
-- BLOCKER: secret/keystore/password 커밋 위험, `site/**` 변경, `site/` 복사본을 Android 프로젝트에 포함.
-- MAJOR: package name 불일치, manifest URL 불일치, assetlinks fingerprint와 signing key 불일치, Android project validation/build 실패.
-- MINOR: Play App Signing caveat 문서 누락, generated config의 표시명/색상 불일치.
-- NIT: Android project 주석/문서 표현 보정.
+## 6. 이슈 분류 기준
+[티켓 분류 기준](../project/ticket-conventions.md) 참고.
 
-0-0-6. 에이전트 운영 지침
-- 코드 담당 에이전트는 `android/**` 생성만 담당한다.
-- 보안 담당 에이전트는 secrets/build output/git status를 읽기 전용으로 점검한다.
-- 총괄 Codex는 에이전트 결과를 그대로 믿지 않고 `git diff`, `git status`, 정적 명령으로 직접 대조한다.
-- 커밋/푸시는 총괄 Codex만 수행한다.
+## 7. 에이전트 작업 지침
+- 코드 담당은 이 티켓의 지정 경로만 수정한다.
+- 보안 담당은 파일 검증, DOM 출력, 저장·복원과 개인정보 범위를 읽기 전용으로 점검한다.
+- QA 담당은 실제 파일로 모바일/데스크톱 흐름과 기존 백업 호환을 확인한다.
+- 결과와 미수행 항목을 보고한다. Git 되돌림·커밋·푸시는 수행하지 않는다.
 
-0-A. 직전 티켓 결과 — TWA signing key·assetlinks 생성 1차 (2026-07-07)
-- 로컬 생성: `.local-secrets/android/baseballlabsnc-release.jks`, `.local-secrets/android/keystore-password.txt`, `.local-secrets/android/key-alias.txt` 생성. `.local-secrets/`는 `.gitignore` 대상.
-- 공개 파일: `site/.well-known/assetlinks.json` 생성. package `com.baseballlabsnc.app`, SHA-256 `8D:ED:A0:89:52:42:DE:FF:E1:83:FD:A8:82:B6:86:E6:F1:05:2C:05:94:55:72:4C:97:AD:F1:1A:AC:7C:0B:BB`.
-- 검증: JSON parse PASS / `.local-secrets` ignored / `node --check site/app.js`·`site/data.js` PASS / `git diff --check` PASS / 보안 담당 에이전트 PASS.
-- 커밋: `4960e18 Add TWA asset links`.
+### 직전 티켓 결과
+- 2026-12-11 `투구 폼 분석 요약 JSON 내보내기 1차` 구현·기능 검증 완료.
+- 단위 테스트 10건 통과. Chrome 390px·1280px에서 요약 다운로드 및 착지 프레임 일치 확인.
+- 390px에서 반복 저장, 같은 ID 유지, 수동 착지 재확인 통과. 카메라 촬영·PNG 저장 통과.
+- 전체 브라우저 회귀 7건 중 5건 통과. SVG 차트 클릭 타임아웃과 Chrome 카메라 거부 설정 명령 오류는 후속 큐에 기록.
 
-0-B. 구현 및 보안 검증 결과 — Android TWA 프로젝트 생성 1차 (2026-07-07)
-- 코드 담당 에이전트: `android/**` Bubblewrap TWA wrapper project 생성. package `com.baseballlabsnc.app`, host `www.baseballlabsnc.com`, start URL `/`, manifest URL `https://www.baseballlabsnc.com/manifest.webmanifest`.
-- 총괄 보정: 생성 프로젝트의 `jcenter()`를 `mavenCentral()`로 교체, `androix.browser.trusted.*` 오타를 `androidx.browser.trusted.*`로 수정, 현재 웹앱이 알림을 사용하지 않으므로 알림 권한/permission request activity 제거.
-- 보호 범위: `site/**`, `.local-secrets/**`, `docs/evidence/**`, `docs/security/**` diff 0건. `site/` 복사본, keystore/password, APK/AAB, `local.properties`, build output 커밋 대상 0건.
-- 검증: Bubblewrap doctor PASS / `./gradlew assembleDebug --no-daemon` 실제 디버그 APK 컴파일 PASS / `node --check site/app.js`·`site/data.js` PASS / `assetlinks.json`·`twa-manifest.json` JSON parse PASS / signing key와 assetlinks SHA-256 일치 / `git diff --check` PASS.
-- 보안 담당 에이전트 재점검: BLOCKER/MAJOR/MINOR/NIT 0건. `jcenter()`, `androix`, `POST_NOTIFICATIONS`, `NotificationPermissionRequestActivity` 잔존 0건.
-- 남은 리스크: release APK/AAB 서명 빌드와 실제 Android 기기/에뮬레이터 TWA 실행 검증은 다음 티켓에서 수행한다. Play App Signing 사용 시 Play Console의 app signing SHA-256으로 `assetlinks.json` 추가/교체가 필요할 수 있다.
-- 다음 티켓 후보: `Android TWA release build·실기기 검증 1차`.
+### 이번 검증 결과
+- 두 진입점에 투수별 요약 가져오기, 미리보기, 메모, 저장 및 개별 삭제 적용.
+- 코드 담당 구현, 보안 담당 정적 검토 PASS, QA 담당 독립 확인 PASS.
+- 단위 테스트 12건, JS 구문 3개, `git diff --check` 통과.
+- 실제 분석 JSON으로 390px·1280px 라이트/다크, 취소·중복·실패 후 재시도·재접속·삭제 확인.
+- 새 Chrome 세션에서 v1/v2 백업 복원 및 기존 훈련·워크로드·퍼포먼스 보존 확인.
+- 사용자 검수 및 운영 반영 승인: 2026-12-11.
+- 배포 게이트: GitHub `main` 반영 후 운영 루트·`/app`과 `pitch-form.js` 응답의 일치 여부를 확인한다.
+- 오래된 탭의 덮어쓰기를 차단한다. 두 탭이 정확히 동시에 쓰는 경우까지 원자적으로 보장하지는 못한다.
+- 후속 큐 3번은 평가 미입력 저장·ACWR 날짜 집계 보정.
 
-0-1. 대상 파일
-- 수정 허용: `site/.well-known/assetlinks.json`, `docs/workflow/work-plan.md`, 필요 시 `docs/workflow/follow-up-queue.md`.
-- 읽기 허용: `site/index.html`, `site/app.html`, `site/manifest.webmanifest`, `site/app.js`, `site/data.js`, `site/_headers`.
-- 수정 금지: `site/.well-known/assetlinks.json` 외 `site/*`, `docs/evidence/**`, `docs/security/**`, 실제 keystore 파일, 비밀번호 파일.
+---
 
-0-2. 구현 범위
-- `.local-secrets/android/`에 Android signing key와 비밀번호 파일을 생성한다.
-- 생성된 keystore에서 SHA-256 certificate fingerprint를 추출한다.
-- `site/.well-known/assetlinks.json`을 생성해 package name과 SHA-256 fingerprint를 기록한다.
-- Android 프로젝트 생성과 Play Console 업로드는 이번 티켓에서 하지 않는다.
-
-0-3. 정적 검증 명령
-- `git status --short`
-- `rg -n "^\\.local-secrets/" .gitignore`
-- `python3 -m json.tool site/.well-known/assetlinks.json`
-- `rg -n "com\\.baseballlabsnc\\.app|delegate_permission/common.handle_all_urls|sha256_cert_fingerprints" site/.well-known/assetlinks.json`
-- `rg -n "manifest.webmanifest|start_url|scope|display" site/manifest.webmanifest site/index.html site/app.html`
-- `node --check site/app.js`
-- `node --check site/data.js`
-- `git status --short --ignored .local-secrets site/.well-known`
-- `git diff --check`
-
-0-4. 완료 조건
-- `.local-secrets/`가 git ignore됨.
-- `site/.well-known/assetlinks.json` JSON parse PASS.
-- package name과 SHA-256 fingerprint가 assetlinks에 포함됨.
-- `site/.well-known/assetlinks.json` 외 `site/*` 변경 0건.
-- 실제 keystore·비밀번호 파일이 git ignored 상태임.
-- 다음 티켓 후보가 1개로 좁혀짐.
-
-0-5. 이슈 분류 기준
-- BLOCKER: keystore/password 커밋, `assetlinks.json` 외 `site/*` 변경, 실제 Android 프로젝트 생성.
-- MAJOR: `.local-secrets/` ignore 누락, package name 불일치, SHA-256 fingerprint 누락, assetlinks JSON parse 실패.
-- MINOR: Play Console/TWA 다음 단계 문서와 실제 상태 불일치.
-- NIT: 문서 표현 보정, 명령 예시 경로 보정.
-
-0-6. 에이전트 운영 지침
-- 총괄 Codex는 signing key 생성과 assetlinks 파일 생성을 수행한다.
-- 보안 담당 에이전트는 secret 커밋 위험, assetlinks JSON 형식, package/fingerprint 정합성을 읽기 전용 점검한다.
-- QA 담당 에이전트는 이번 티켓에서 호출하지 않는다.
-- 하위 에이전트는 다음 티켓 선택, 최종 완료, 커밋 판단을 하지 않는다.
-- 총괄 Codex는 에이전트 결과 대조 후 다음 티켓을 1개로 확정한다.
-
-0-7. 직전 티켓 결과 — TWA 최소 구현 체크리스트 1차 (2026-07-04)
-- 결과: TWA 구현에는 Android package name, signing key SHA-256 fingerprint, `site/.well-known/assetlinks.json`, Play Console 준비 항목이 필요함을 확인했다.
-- 현재 준비: HTTPS, manifest, icons, privacy, root app 구조는 준비됨. service worker, IndexedDB, fetch 기반 서버 통신 없음.
-- 차단: package name과 signing key 관리 방식 확정 전에는 Android 프로젝트와 실제 `assetlinks.json`을 생성하지 않는다.
-- 결론: 다음 티켓은 `TWA package·signing·assetlinks 준비 1차`.
-
-0-8. 구현 및 보안 검증 결과 — TWA package·signing·assetlinks 준비 1차 (2026-07-04)
-- 코드 담당 에이전트: `.gitignore`에 `.local-secrets/` 추가, `docs/release/twa-android-prep.md` 생성·보강 완료. package `com.baseballlabsnc.app`, domain `https://www.baseballlabsnc.com`, scope `/`, keytool 예시, SHA-256 추출 예시, `assetlinks.json` 템플릿, Play Console 체크리스트 포함.
-- 보안 담당 에이전트: PASS. 실제 비밀번호, 실제 keystore, 실제 SHA-256 fingerprint, Android 프로젝트 생성, `site/*` 변경 없음.
-- 총괄 검증: `.local-secrets/` ignore 확인 / TWA 문서 핵심 항목 grep PASS / `.jks`·`.keystore`·`*password*` 파일 0건 / `git diff -- site` 0건 / `git diff --check` PASS / `node --check site/app.js`·`site/data.js` PASS.
-- 환경 확인: `keytool` 경로는 `/usr/bin/keytool`이나 `java -version`은 Java Runtime 없음으로 실패. 이번 티켓에서 키 생성과 실제 `assetlinks.json` 배포는 진행하지 않는다.
-- 다음 게이트: Java Runtime 또는 Android Studio 설치 후 로컬 signing key 생성, 실제 SHA-256 확보, `site/.well-known/assetlinks.json` 생성 티켓으로 이동한다.
-
-0-9. 구현 결과 — TWA signing key·assetlinks 생성 1차 (2026-07-07)
-- 환경 확인: Android Studio 내장 JDK `/Applications/Android Studio.app/Contents/jbr/Contents/Home`에서 `java`와 `keytool` 정상 실행.
-- 로컬 생성: `.local-secrets/android/baseballlabsnc-release.jks`, `.local-secrets/android/keystore-password.txt`, `.local-secrets/android/key-alias.txt` 생성. `.local-secrets/`는 `.gitignore` 대상.
-- 공개 파일 생성: `site/.well-known/assetlinks.json` 추가. package `com.baseballlabsnc.app`, SHA-256 fingerprint `8D:ED:A0:89:52:42:DE:FF:E1:83:FD:A8:82:B6:86:E6:F1:05:2C:05:94:55:72:4C:97:AD:F1:1A:AC:7C:0B:BB`.
-- 총괄 검증: `python3 -m json.tool site/.well-known/assetlinks.json` PASS / SHA-256 32바이트 콜론 구분 형식 확인 / `.local-secrets` ignored 확인 / `node --check site/app.js`·`site/data.js` PASS / `git diff --check` PASS.
-- 보안 담당 에이전트: PASS. BLOCKER/MAJOR/MINOR 0건. keystore·비밀번호 파일은 git ignored, `assetlinks.json` JSON 형식·package name·SHA-256 형식 정상, `assetlinks.json` 외 `site/*` 변경 없음.
-- Play App Signing 주의: 현재 fingerprint는 로컬 upload key 기준이다. Google Play App Signing 사용 시 최종 배포 앱은 Play Console의 App signing key certificate SHA-256이 필요할 수 있으므로 첫 Play 업로드 후 `assetlinks.json`에 Play signing fingerprint를 추가/교체해야 한다.
-- 다음 티켓 후보: `Android TWA 프로젝트 생성 1차`. 실제 Android 프로젝트 생성 전 Bubblewrap 또는 Android Studio 기반 생성 방식 중 하나를 선택해야 한다.
+## 이전 프로젝트 기록
 
 1. 요청 요약
-- 활성 티켓: `총괄 Codex 에이전트 운영 체계 전환 1차`
+- 당시 티켓: `총괄 Codex 에이전트 운영 체계 전환 1차`
 - 현재 단계: `[Step 4. 완료 — 커밋·푸시·production 확인 완료]`
 - 담당: 총괄 Codex 직접 수행.
 - 배경: 기존 코드 담당 Claude, 보안/QA Claude, 근거문서 Claude를 더 이상 사용하지 않는다. 앞으로 총괄 Codex가 필요할 때마다 하위 에이전트를 생성해 코드 구현, 보안/QA, 브라우저 실사용, 근거 조사, 릴리즈 점검 역할을 부여한다.

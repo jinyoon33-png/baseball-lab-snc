@@ -1,6 +1,6 @@
 // ============================================================
 //  app.js  —  전역 변수, 전체 함수 로직, 이벤트 핸들러
-//  로드 순서: data.js → app.js
+//  로드 순서: data.js → pitch-form.js → app.js
 // ============================================================
 
 // CSS 커스텀 토큰 읽기 헬퍼
@@ -420,11 +420,15 @@ function _ensureWellnessShape(playerList) {
 }
 
 let players = [];
+let _playerStorageSnapshot = null;
+let _playerStorageHasPitchForm = false;
 try {
     const raw = _safeLocalStorageGet('pLDB_v4_5');
+    _playerStorageSnapshot = raw;
     if (raw) {
         players = JSON.parse(raw);
         if (!Array.isArray(players)) players = [];
+        _playerStorageHasPitchForm = PitchForm.hasHistoryData(players);
         const beforeNormalize = JSON.stringify(players);
         // id 정규화를 먼저 수행해 malformed id도 UUID로 복구한 뒤 filter
         players = players.filter(item => item !== null && typeof item === 'object' && !Array.isArray(item));
@@ -435,8 +439,9 @@ try {
         players = migratePlayerDates(players);
         players.forEach(p => { if (!p.type) p.type = '투수'; });
         const afterNormalize = JSON.stringify(players);
-        if (afterNormalize !== beforeNormalize) {
-            _safeLocalStorageSet('pLDB_v4_5', afterNormalize);
+        if (afterNormalize !== beforeNormalize && _safeLocalStorageSet('pLDB_v4_5', afterNormalize)) {
+            _playerStorageSnapshot = afterNormalize;
+            _playerStorageHasPitchForm = PitchForm.hasHistoryData(players);
         }
     }
 } catch (e) {
@@ -533,6 +538,7 @@ window.onload = () => {
     _bindBackupControlHandlers();
     _bindBackupReminderClickHandler();
     _bindGlobalModalKeydown();
+    _bindPitchFormHandlers();
     _bindResultViewToggleClickHandler();
     _bindAssessmentActionClickHandler();
     _bindAddPlayerSubmitClickHandler();
@@ -633,8 +639,9 @@ function _getPlayerHistoryStats(playerList = players) {
         stats.completion += completionCount;
         stats.workload += workloadCount;
         stats.performance += performanceCount;
+        stats.pitchForm += PitchForm.history(p).length;
         return stats;
-    }, { players: 0, completion: 0, workload: 0, performance: 0 });
+    }, { players: 0, completion: 0, workload: 0, performance: 0, pitchForm: 0 });
 }
 
 function renderBackupStorageStatus() {
@@ -648,7 +655,7 @@ function renderBackupStorageStatus() {
     const cleanupText = cleanupTotal > 0
         ? `정리 가능 오래된 기록 ${cleanupTotal}건`
         : '정리 가능 오래된 기록 없음';
-    const baseText = `약 ${sizeInfo.label} · 선수 ${stats.players}명 · 훈련기록 ${stats.completion}건 · 워크로드 ${stats.workload}건 · 퍼포먼스 ${stats.performance}건 · ${cleanupText}`;
+    const baseText = `약 ${sizeInfo.label} · 선수 ${stats.players}명 · 훈련기록 ${stats.completion}건 · 워크로드 ${stats.workload}건 · 퍼포먼스 ${stats.performance}건 · 투구 폼 ${stats.pitchForm}건 · ${cleanupText}`;
 
     el.classList.remove('is-warning', 'is-danger');
     if (Number.isFinite(sizeInfo.bytes) && sizeInfo.bytes >= 4 * 1024 * 1024) {
@@ -749,16 +756,40 @@ function requestCleanupOldRecords() {
     );
 }
 
-function saveDB() {
+function _hasConflictingPlayerStorage(stored, hasPitchForm, verifyStorage) {
+    if (stored === _playerStorageSnapshot) return false;
+    if (verifyStorage || hasPitchForm || _playerStorageHasPitchForm) return true;
+    // Keep the previous behavior when neither tab has form records.
+    try {
+        const otherPlayers = JSON.parse(stored);
+        return Array.isArray(otherPlayers) && PitchForm.hasHistoryData(otherPlayers);
+    } catch (_) {
+        return false;
+    }
+}
+
+function saveDB({ reportError = customAlert, verifyStorage = false } = {}) {
     let serialized = '';
     try {
+        const hasPitchForm = PitchForm.hasHistoryData(players);
+        if (_hasConflictingPlayerStorage(localStorage.getItem('pLDB_v4_5'), hasPitchForm, verifyStorage)) {
+            reportError('다른 탭에서 선수 데이터가 변경됐어요. 이 페이지를 새로고침하고 다시 시도해 주세요.');
+            return false;
+        }
+        if (hasPitchForm) {
+            const backup = prepareBackupDownload(players);
+            if (backup.error) {
+                reportError(`변경을 저장하지 못했어요. ${backup.error}`);
+                return false;
+            }
+        }
         serialized = JSON.stringify(players);
         localStorage.setItem('pLDB_v4_5', serialized);
-        renderBackupStorageStatus();
-        return true;
+        _playerStorageSnapshot = serialized;
+        _playerStorageHasPitchForm = hasPitchForm;
     } catch (e) {
         console.error('데이터 저장 실패:', e);
-        if (typeof customAlert === 'function') {
+        if (typeof reportError === 'function') {
             const sizeBytes = serialized
                 ? (typeof Blob !== 'undefined' ? new Blob([serialized]).size : serialized.length)
                 : NaN;
@@ -766,12 +797,18 @@ function saveDB() {
             const message = _isQuotaExceededError(e)
                 ? `브라우저 저장공간이 부족해 데이터를 저장하지 못했습니다. 현재 데이터 크기: ${sizeLabel}. 데이터 관리에서 백업 다운로드를 먼저 실행한 뒤, 불필요한 브라우저 저장공간을 정리해주세요.`
                 : `데이터 저장에 실패했습니다. 현재 데이터 크기: ${sizeLabel}. 브라우저 저장 설정 또는 시크릿 모드 여부를 확인하고, 데이터 관리에서 백업 다운로드로 현재 상태를 보관해주세요.`;
-            customAlert(message);
+            reportError(message);
         }
         return false;
     }
+    renderBackupStorageStatus();
+    return true;
 }
-function showScreen(id) { document.querySelectorAll('.screen').forEach(s => s.classList.remove('active')); document.getElementById(id).classList.add('active'); }
+function showScreen(id) {
+    if (id !== 's1') _closePitchForm();
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+}
 function openModal(id) {
     _modalFocusSource[id] = document.activeElement;
     document.getElementById(id).classList.add('active');
@@ -1148,14 +1185,14 @@ function _computeResetAllSummary() {
             }
         }
     } catch (_) {}
-    return { players: pCount, completion: cCount, workload: wCount };
+    return { players: pCount, completion: cCount, workload: wCount, pitchForm: _getPlayerHistoryStats().pitchForm };
 }
 
 function requestResetAllData() {
     const summary = _computeResetAllSummary();
     const summaryEl = document.getElementById('resetAllSummary');
     if (summaryEl) {
-        summaryEl.innerHTML = `현재 등록 선수 <strong>${summary.players}명</strong>, 훈련 완료 기록 <strong>${summary.completion}건</strong>, 워크로드 기록 <strong>${summary.workload}건</strong>이 모두 삭제됩니다.`;
+        summaryEl.innerHTML = `현재 등록 선수 <strong>${summary.players}명</strong>, 훈련 완료 기록 <strong>${summary.completion}건</strong>, 워크로드 기록 <strong>${summary.workload}건</strong>, 투구 폼 기록 <strong>${summary.pitchForm}건</strong>이 모두 삭제됩니다.`;
     }
     const input = document.getElementById('resetAllInput');
     const confirmBtn = document.getElementById('resetAllConfirmBtn');
@@ -1180,6 +1217,8 @@ function _handleResetAllConfirmClick(e) {
     e.stopPropagation();
     const input = document.getElementById('resetAllInput');
     if (input && (input.value || '').trim() !== '초기화') return;
+    _closePitchForm();
+    _cancelRestoreRead();
     _safeLocalStorageRemove('pLDB_v4_5');
     _safeLocalStorageRemove('pLAppGuideSeen_v1');
     closeModal('resetAllModal');
@@ -2012,7 +2051,10 @@ function addPlayer() {
 }
 
 function deletePlayer(id) {
-    customConfirm('정말 이 선수를 삭제하시겠습니까?', () => {
+    const player = players.find(p => p.id === id);
+    const formCount = PitchForm.history(player).length;
+    const notice = formCount ? ` 연결된 투구 폼 기록 ${formCount}건과 메모도 삭제됩니다.` : '';
+    customConfirm(`이 선수를 삭제할까요?${notice}`, () => {
         const prevPlayers = players;
         players = players.filter(p => String(p.id) !== String(id));
         if (!saveDB()) {
@@ -2173,6 +2215,11 @@ function _handlePlayerListClick(e) {
 
     if (action === 'toggle-detail') {
         togglePlayerDetail(playerId);
+        return;
+    }
+
+    if (action === 'pitch-form') {
+        openPitchForm(playerId);
         return;
     }
 
@@ -2401,23 +2448,24 @@ function renderPlayerList() {
 
         return `
         <div class="player-row" id="player-row-${safePlayerIdAttr}">
-            <div class="player-row-header" data-player-action="toggle-detail" data-player-id="${safePlayerIdAttr}">
-                <div class="player-row-info">
+            <button type="button" class="player-row-header" aria-expanded="false" aria-controls="detail-${safePlayerIdAttr}" data-player-action="toggle-detail" data-player-id="${safePlayerIdAttr}">
+                <span class="player-row-info">
                     <span class="player-row-name">${safePlayerName}</span>
                     ${typeBadge}
                     <span class="player-season-tag">${p.season === '시즌중' ? '시즌중' : '비시즌'}</span>
                     ${streakBadgeHtml}
-                </div>
-                <div class="player-row-status">
+                </span>
+                <span class="player-row-status">
                     ${rowStatusIcon}
                     ${rowRiskHtml}
-                    <span class="player-row-chevron" id="chevron-${safePlayerIdAttr}">▼</span>
-                </div>
-            </div>
+                    <span class="player-row-chevron" id="chevron-${safePlayerIdAttr}" aria-hidden="true">▼</span>
+                </span>
+            </button>
             <div class="player-row-detail" id="detail-${safePlayerIdAttr}">
                 ${veloBoxHtml}
                 ${statsGridHtml}
                 ${infoRowHtml}
+                ${pType === '투수' ? `<button type="button" class="pitch-form-entry" data-player-action="pitch-form" data-player-id="${safePlayerIdAttr}" aria-haspopup="dialog"><span>투구 폼 기록</span><span><span data-pitch-form-count>${PitchForm.history(p).length}건</span> <span aria-hidden="true">›</span></span></button>` : ''}
                 <div class="player-actions">
                     <button class="btn btn-primary btn-sm ${!p.scores ? 'btn-block' : ''}" data-player-action="assess-or-result" data-player-id="${safePlayerIdAttr}"><i data-lucide="${p.scores ? 'bar-chart-2' : 'clipboard-edit'}"></i> ${p.scores ? '결과/스케줄' : '초기 평가하기'}</button>
                     <button class="btn btn-sm btn-tone-neutral" data-player-action="edit-player" data-player-id="${safePlayerIdAttr}"><i data-lucide="edit"></i> 정보 수정</button>
@@ -2440,6 +2488,7 @@ function togglePlayerDetail(id) {
     if (!detail) return;
     const isOpen = detail.classList.toggle('open');
     if (chevron) chevron.textContent = isOpen ? '▲' : '▼';
+    detail.previousElementSibling?.setAttribute('aria-expanded', String(isOpen));
 }
 
 function switchDayTab(_playerId, dayIndex) {
@@ -2588,6 +2637,9 @@ function savePlayerEdit() {
     const trainingFocus = _normalizeTrainingFocus(document.getElementById('eTrainingFocus').value);
 
     if (!name) return customAlert('선수 이름을 입력하세요.');
+    if (playerType === '타자' && PitchForm.history(p).length) {
+        return customAlert('연결된 투구 폼 기록이 있어 타자로 변경할 수 없어요. 필요한 기록을 백업한 다음 먼저 연결된 기록을 삭제해 주세요.');
+    }
 
     const _eAgeRaw = String(document.getElementById('eAge').value).trim();
     const _eExpRaw = String(document.getElementById('eExp').value).trim();
@@ -6778,16 +6830,308 @@ function _bindBackupReminderClickHandler() {
 }
 // ── /백업 리마인더 ─────────────────────────────
 
-function buildBackupPayload() {
+let _pitchFormSession = null;
+let _pitchFormReader = null;
+const _pitchFormEl = id => document.getElementById(id);
+
+function _cancelPitchFormRead() {
+    const reader = _pitchFormReader;
+    _pitchFormReader = null;
+    if (reader?.readyState === FileReader.LOADING) reader.abort();
+}
+
+function _pitchFormError(message = '') {
+    _pitchFormEl('pitchFormError').textContent = message;
+}
+
+function _pitchFormStatus(message = '') {
+    _pitchFormEl('pitchFormStatus').textContent = message;
+}
+
+function _pitchFormStage(id) {
+    ['pitchFormHistory', 'pitchFormPreview', 'pitchFormDelete'].forEach(stage => {
+        _pitchFormEl(stage).hidden = stage !== id;
+    });
+    _pitchFormError();
+    _pitchFormStatus();
+}
+
+function _pitchFormFocus(id) {
+    if (_topOpenModal()?.id === 'pitchFormModal') _pitchFormEl(id).focus();
+}
+
+function _closePitchForm() {
+    if (!_pitchFormSession) return;
+    _cancelPitchFormRead();
+    _pitchFormSession = null;
+    _pitchFormEl('pitchFormFileInput').value = '';
+    _pitchFormEl('pitchFormNote').value = '';
+    _pitchFormEl('pitchFormPlayer').textContent = '';
+    _pitchFormEl('pitchFormRecords').replaceChildren();
+    _pitchFormEl('pitchFormPreviewFacts').replaceChildren();
+    closeModal('pitchFormModal');
+}
+
+function _pitchFormDetails(summary, note) {
+    const wrapper = document.createElement('div');
+    const facts = document.createElement('dl');
+    facts.className = 'pitch-form-facts';
+    const addFact = (list, label, value) => {
+        const dt = document.createElement('dt');
+        const dd = document.createElement('dd');
+        dt.textContent = label;
+        dd.textContent = value;
+        list.append(dt, dd);
+    };
+    addFact(facts, '촬영일', summary.recordedOn);
+    addFact(facts, '카메라 위치', summary.cameraSide === 'throwing-arm' ? '투구 팔 쪽 측면' : '글러브 팔 쪽 측면');
+    addFact(facts, '착지 프레임', `${summary.landing.frameNumber}번`);
+    addFact(facts, '2D 앞무릎 굽힘', summary.leadKneeFlexionDeg === null ? '측정 어려움' : `${summary.leadKneeFlexionDeg.toFixed(1)}°`);
+    wrapper.append(facts);
+    const details = document.createElement('details');
+    const heading = document.createElement('summary');
+    heading.textContent = '자세히 보기';
+    const extra = document.createElement('dl');
+    extra.className = 'pitch-form-facts';
+    addFact(extra, '투구 손', summary.throwingHand === 'right' ? '오른손' : '왼손');
+    addFact(extra, '원본 반전 보정', summary.sourceMirrored ? '사용' : '사용 안 함');
+    addFact(extra, '원본 시각', `${summary.landing.ptsUs} µs`);
+    addFact(extra, '착지 선택', summary.landing.selection === 'auto-confirmed' ? '자동 후보 확인' : '수동 선택 확인');
+    addFact(extra, '측정 버전', summary.methodVersion);
+    if (note) addFact(extra, '코치 메모', note);
+    details.append(heading, extra);
+    wrapper.append(details);
+    return wrapper;
+}
+
+function _renderPitchFormHistory(player) {
+    const records = _pitchFormEl('pitchFormRecords');
+    records.replaceChildren();
+    const saved = PitchForm.history(player);
+    const valid = [...saved].reverse().filter(entry => PitchForm.validSummary(entry?.summary, getTodayStr()));
+    const heading = document.createElement('h4');
+    heading.textContent = '최근 저장한 기록';
+    records.append(heading);
+    if (!valid.length || valid.length !== saved.length) {
+        const hint = document.createElement('p');
+        hint.className = 'pitch-form-help';
+        hint.textContent = saved.length ? '일부 기록을 표시할 수 없어요. 저장된 데이터는 변경하지 않았어요.' : '아직 저장한 기록이 없어요.';
+        records.append(hint);
+    }
+    if (!valid.length) return;
+    const card = ({ summary, note }) => {
+        const item = document.createElement('article');
+        item.className = 'pitch-form-record';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-outline';
+        button.dataset.pitchFormAction = 'delete';
+        button.dataset.recordId = summary.id;
+        button.textContent = '기록 삭제';
+        button.setAttribute('aria-label', `${summary.recordedOn} 촬영, ${summary.landing.frameNumber}번 프레임 기록 삭제`);
+        item.append(_pitchFormDetails(summary, note), button);
+        return item;
+    };
+    records.append(card(valid[0]));
+    if (valid.length <= 1) return;
+    const older = document.createElement('details');
+    const title = document.createElement('summary');
+    title.textContent = `이전 기록 ${valid.length - 1}건`;
+    older.append(title, ...valid.slice(1).map(card));
+    records.append(older);
+}
+
+function _currentPitchFormPlayer() {
+    const player = players.find(p => p.id === _pitchFormSession?.player.id);
+    return PitchForm.isPitcher(player) && player === _pitchFormSession?.player && player.name === _pitchFormSession.name
+        ? player : null;
+}
+
+function openPitchForm(id) {
+    const player = players.find(p => p.id === id);
+    if (!PitchForm.isPitcher(player) || _pitchFormSession) return;
+    _pitchFormSession = { player, name: player.name, summary: null, deleting: null };
+    _pitchFormEl('pitchFormPlayer').textContent = `${player.name} · 투수`;
+    _renderPitchFormHistory(player);
+    _pitchFormStage('pitchFormHistory');
+    openModal('pitchFormModal');
+    _pitchFormFocus('pitchFormChooseBtn');
+}
+
+function _pitchFormImportError(player, summary) {
+    if (!player) return '선수 정보가 변경됐어요. 닫고 투수를 다시 선택해 주세요.';
+    if (!PitchForm.validSummary(summary, getTodayStr())) return '요약이 올바르지 않아요. 파일을 다시 선택해 주세요.';
+    const id = summary.id.toLowerCase();
+    const owner = players.find(p => PitchForm.history(p).some(entry => {
+        const savedId = entry?.summary?.id;
+        return typeof savedId === 'string' && savedId.toLowerCase() === id;
+    }));
+    if (owner === player) return '이 선수에게 이미 저장한 요약이에요.';
+    if (owner) return '이미 다른 선수에게 연결된 요약이에요.';
+    if (PitchForm.history(player).length >= PitchForm.MAX_RECORDS) return '선수당 100건까지 저장할 수 있어요. 기존 기록은 그대로 유지했어요.';
+    return '';
+}
+
+function _handlePitchFormFile(event) {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!_pitchFormSession) return;
+    _cancelPitchFormRead();
+    _pitchFormSession.summary = null;
+    _pitchFormSession.deleting = null;
+    if (!file) {
+        _pitchFormStatus();
+        return;
+    }
+    _pitchFormStage('pitchFormHistory');
+    if (!file.size || file.size > PitchForm.FILE_MAX_BYTES) {
+        _pitchFormError('비어 있지 않은 64KiB 이하의 요약 JSON을 선택해 주세요.');
+        return;
+    }
+    const reader = new FileReader();
+    _pitchFormReader = reader;
+    _pitchFormStatus('요약을 읽고 있어요.');
+    const fail = message => {
+        if (_pitchFormReader !== reader) return;
+        _pitchFormReader = null;
+        _pitchFormStatus();
+        _pitchFormError(message);
+    };
+    reader.onerror = () => fail('파일을 읽지 못했어요. 다시 선택해 주세요.');
+    reader.onload = () => {
+        if (_pitchFormReader !== reader) return;
+        const summary = PitchForm.readSummary(reader.result, getTodayStr());
+        if (!summary) return fail('투구 폼 요약을 확인할 수 없어요. 분석 도구에서 저장한 요약 JSON을 선택해 주세요.');
+        const error = _pitchFormImportError(_currentPitchFormPlayer(), summary);
+        if (error) return fail(error);
+        _pitchFormReader = null;
+        _pitchFormSession.summary = summary;
+        _pitchFormEl('pitchFormNote').value = '';
+        _pitchFormEl('pitchFormPreviewFacts').replaceChildren(_pitchFormDetails(summary));
+        _pitchFormStage('pitchFormPreview');
+        _pitchFormFocus('pitchFormPreviewTitle');
+    };
+    try {
+        reader.readAsArrayBuffer(file);
+    } catch (_) {
+        fail('파일을 읽지 못했어요. 다시 선택해 주세요.');
+    }
+}
+
+function _writePitchFormHistory(player, next) {
+    const previous = player.pitchFormHistory;
+    const hadHistory = Object.prototype.hasOwnProperty.call(player, 'pitchFormHistory');
+    if (next.length) player.pitchFormHistory = next;
+    else delete player.pitchFormHistory;
+    if (!saveDB({ reportError: _pitchFormError, verifyStorage: true })) {
+        if (hadHistory) player.pitchFormHistory = previous;
+        else delete player.pitchFormHistory;
+        return false;
+    }
+    const count = document.getElementById('player-row-' + player.id)?.querySelector('[data-pitch-form-count]');
+    if (count) count.textContent = `${next.length}건`;
+    _renderPitchFormHistory(player);
+    return true;
+}
+
+function _handlePitchFormSave(event) {
+    event.preventDefault();
+    const summary = _pitchFormSession?.summary;
+    if (!summary || _pitchFormEl('pitchFormPreview').hidden) return;
+    const player = _currentPitchFormPlayer();
+    const error = _pitchFormImportError(player, summary);
+    if (error) return _pitchFormError(error);
+    const note = _pitchFormEl('pitchFormNote').value;
+    if (!PitchForm.validNote(note)) return _pitchFormError('코치 메모는 200자까지 입력할 수 있어요.');
+    if (!_writePitchFormHistory(player, [...PitchForm.history(player), { summary, note: note.trim() }])) return;
+    _pitchFormSession.summary = null;
+    _pitchFormEl('pitchFormNote').value = '';
+    _pitchFormStage('pitchFormHistory');
+    _pitchFormStatus('투구 폼 기록을 저장했어요.');
+    _pitchFormFocus('pitchFormChooseBtn');
+}
+
+function _handlePitchFormClick(event) {
+    const button = event.target.closest('[data-pitch-form-action]');
+    if (!button || !_pitchFormSession) return;
+    const action = button.dataset.pitchFormAction;
+    if (action === 'close') return _closePitchForm();
+    if (action === 'choose') {
+        _cancelPitchFormRead();
+        _pitchFormError();
+        _pitchFormStatus();
+        const input = _pitchFormEl('pitchFormFileInput');
+        input.value = '';
+        input.click();
+    } else if (action === 'back') {
+        const returnFocus = _pitchFormSession.deleting?.button;
+        _pitchFormSession.summary = null;
+        _pitchFormSession.deleting = null;
+        _pitchFormEl('pitchFormNote').value = '';
+        _pitchFormStage('pitchFormHistory');
+        if (returnFocus?.isConnected) returnFocus.focus();
+        else _pitchFormFocus('pitchFormChooseBtn');
+    } else if (action === 'delete') {
+        const player = _currentPitchFormPlayer();
+        if (!player) return _pitchFormError('선수 정보가 변경됐어요. 닫고 투수를 다시 선택해 주세요.');
+        const entry = PitchForm.history(player).find(record => record?.summary?.id === button.dataset.recordId);
+        if (!entry) return;
+        _cancelPitchFormRead();
+        _pitchFormSession.deleting = { entry, button };
+        _pitchFormEl('pitchFormDeleteText').textContent = `${entry.summary.recordedOn} 촬영 기록과 코치 메모가 삭제돼요.`;
+        _pitchFormStage('pitchFormDelete');
+        _pitchFormFocus('pitchFormDeleteCancelBtn');
+    } else if (action === 'confirm-delete') {
+        const player = _currentPitchFormPlayer();
+        const entry = _pitchFormSession.deleting?.entry;
+        const history = PitchForm.history(player);
+        if (!entry || !history.includes(entry)) return _pitchFormError('기록이 변경됐어요. 닫고 다시 열어 주세요.');
+        if (!_writePitchFormHistory(player, history.filter(record => record !== entry))) return;
+        _pitchFormSession.deleting = null;
+        _pitchFormStage('pitchFormHistory');
+        _pitchFormStatus('투구 폼 기록을 삭제했어요.');
+        _pitchFormFocus('pitchFormChooseBtn');
+    }
+}
+
+function _bindPitchFormHandlers() {
+    _pitchFormEl('pitchFormModal').addEventListener('click', _handlePitchFormClick);
+    _pitchFormEl('pitchFormFileInput').addEventListener('change', _handlePitchFormFile);
+    _pitchFormEl('pitchFormSaveForm').addEventListener('submit', _handlePitchFormSave);
+}
+
+function buildBackupPayload(playerList = players) {
     return {
         app: 'Baseball Lab S&C',
         appVersion: 'V5.3',
-        backupVersion: 'pldb-backup-v1',
+        backupVersion: PitchForm.hasHistoryData(playerList) ? 'pldb-backup-v2' : 'pldb-backup-v1',
         storageKey: 'pLDB_v4_5',
         exportedAt: new Date().toISOString(),
-        playerCount: players.length,
-        players: players
+        playerCount: playerList.length,
+        players: playerList
     };
+}
+
+function prepareBackupDownload(playerList = players) {
+    const payload = buildBackupPayload(playerList);
+    const isV2 = payload.backupVersion === 'pldb-backup-v2';
+    const sizeError = '투구 폼이 포함된 전체 백업이 복원 한도(5MB)를 넘어요. 기존 기록은 그대로예요.';
+    if (isV2) {
+        const { error } = validateRestorePlayers(playerList, true);
+        if (error) return { error: `${error} 기존 기록은 그대로예요.` };
+    }
+    const json = JSON.stringify(payload, null, isV2 ? undefined : 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    if (isV2) {
+        if (!_isAllowedRestoreFileSize(blob)) return { error: sizeError };
+        // Restore can add legacy defaults; account for them without changing the live roster.
+        const restored = JSON.parse(json);
+        restored.players = _normalizeRestoredPlayers(restored.players, true);
+        const { error } = validateRestorePlayers(restored.players, true);
+        if (error) return { error: `${error} 기존 기록은 그대로예요.` };
+        if (!_isAllowedRestoreFileSize(new Blob([JSON.stringify(restored)]))) return { error: sizeError };
+    }
+    return { payload, blob };
 }
 
 function downloadBackup() {
@@ -6798,9 +7142,12 @@ function downloadBackup() {
     isBackupDownloadInProgress = true;
 
     try {
-        const payload = buildBackupPayload();
-        const json = JSON.stringify(payload, null, 2);
-        const blob = new Blob([json], { type: 'application/json' });
+        const { payload, blob, error } = prepareBackupDownload();
+        if (error) {
+            isBackupDownloadInProgress = false;
+            customAlert(`백업을 다운로드할 수 없어요. ${error}`);
+            return;
+        }
         const url = URL.createObjectURL(blob);
 
         const now = new Date();
@@ -6830,6 +7177,7 @@ function downloadBackup() {
 }
 
 function triggerRestoreInput() {
+    _cancelRestoreRead();
     const input = document.getElementById('backupRestoreInput');
     input.value = '';
     input.click();
@@ -6841,7 +7189,7 @@ function _isValidEnvelope(parsed) {
         typeof parsed === 'object' &&
         !Array.isArray(parsed) &&
         Array.isArray(parsed.players) &&
-        parsed.backupVersion === 'pldb-backup-v1' &&
+        ['pldb-backup-v1', 'pldb-backup-v2'].includes(parsed.backupVersion) &&
         parsed.storageKey === 'pLDB_v4_5'
     );
 }
@@ -6894,9 +7242,11 @@ function _exceedsRestoreShapeLimits(value, depth) {
 // 허용 포맷 판별 및 players 배열 추출 (레거시 raw array / 현재 envelope 포맷 모두 지원)
 function extractRestorePlayers(parsed) {
     if (Array.isArray(parsed)) {
-        return { players: parsed, exportedAt: null, appVersion: '', storageKey: '', legacy: true };
+        return { players: parsed, exportedAt: null, appVersion: '', storageKey: '', legacy: true, isV2: false };
     }
     if (_isValidEnvelope(parsed)) {
+        const isV2 = parsed.backupVersion === 'pldb-backup-v2';
+        if (isV2 && 'playerCount' in parsed && parsed.playerCount !== parsed.players.length) return null;
         const appVersion = typeof parsed.appVersion === 'string' ? parsed.appVersion : '';
         const storageKey = typeof parsed.storageKey === 'string' ? parsed.storageKey : '';
         const exportedAt = typeof parsed.exportedAt === 'string' ? parsed.exportedAt : '';
@@ -6908,22 +7258,41 @@ function extractRestorePlayers(parsed) {
             exportedAt: parsed.exportedAt || null,
             appVersion,
             storageKey,
-            legacy: false
+            legacy: false,
+            isV2
         };
     }
     return null;
 }
 
-// 비객체 제거 → id UUID 정규화 → 0명 거부 → shape 검증 → 보수적 상한 검증
-function validateRestorePlayers(restoredPlayers) {
-    restoredPlayers = restoredPlayers.filter(p => p !== null && typeof p === 'object' && !Array.isArray(p));
+function validateRestorePlayers(restoredPlayers, isV2 = false) {
+    const validObject = p => p !== null && typeof p === 'object' && !Array.isArray(p);
+    if (isV2 && !restoredPlayers.every(validObject)) {
+        return { error: '백업 파일에 손상된 선수 데이터가 포함되어 있어 복원할 수 없습니다.' };
+    }
+    if (!isV2) restoredPlayers = restoredPlayers.filter(validObject);
     if (restoredPlayers.length === 0) {
         return { error: '백업 파일에 유효한 선수 데이터가 없어 복원할 수 없습니다.' };
     }
     if (restoredPlayers.length > RESTORE_MAX_PLAYERS) {
         return { error: `백업 파일의 선수 수가 허용 범위(${RESTORE_MAX_PLAYERS}명)를 초과해 복원할 수 없습니다.` };
     }
-    _normalizePlayerIds(restoredPlayers);
+    if (isV2) {
+        const playerIds = new Set();
+        const idsValid = restoredPlayers.every(p => {
+            if (!_isUuidLike(p.id) || p.id.length !== 36 || playerIds.has(p.id.toLowerCase())) return false;
+            playerIds.add(p.id.toLowerCase());
+            return true;
+        });
+        if (!idsValid || !PitchForm.validateHistories(restoredPlayers, getTodayStr())) {
+            return { error: '선수 연결 또는 투구 폼 기록이 올바르지 않거나 중복되어 백업을 복원할 수 없어요.' };
+        }
+    } else {
+        if (PitchForm.hasHistoryData(restoredPlayers)) {
+            return { error: '투구 폼 기록은 이 기록을 지원하는 앱에서 만든 v2 백업으로만 복원할 수 있어요.' };
+        }
+        _normalizePlayerIds(restoredPlayers);
+    }
     const allValid = restoredPlayers.every(p => _isValidPlayerShape(p));
     if (!allValid) {
         return { error: '백업 파일에 손상된 선수 데이터가 포함되어 있어 복원할 수 없습니다.' };
@@ -6933,7 +7302,7 @@ function validateRestorePlayers(restoredPlayers) {
         if (typeof p.name === 'string' && p.name.length > RESTORE_MAX_PLAYER_NAME_LENGTH) {
             return { error: '백업 파일에 선수 이름이 너무 길어 복원할 수 없습니다.' };
         }
-        if (typeof p.week === 'number' && p.week > RESTORE_MAX_WEEK) {
+        if (typeof p.week === 'number' && (p.week > RESTORE_MAX_WEEK || (isV2 && !Number.isInteger(p.week)))) {
             return { error: '백업 파일의 주차 값이 허용 범위를 초과해 복원할 수 없습니다.' };
         }
         if (_exceedsRestoreShapeLimits(p, 1)) {
@@ -6945,7 +7314,7 @@ function validateRestorePlayers(restoredPlayers) {
 
 // 복원 확인 메시지 구성 (Invalid Date 방어)
 function _formatRestoreStatsLabel(label, stats) {
-    return `${label}: 선수 ${stats.players}명 · 훈련기록 ${stats.completion}건 · 워크로드 ${stats.workload}건 · 퍼포먼스 ${stats.performance}건`;
+    return `${label}: 선수 ${stats.players}명 · 훈련기록 ${stats.completion}건 · 워크로드 ${stats.workload}건 · 퍼포먼스 ${stats.performance}건 · 투구 폼 ${stats.pitchForm}건`;
 }
 
 function _normalizeRestoreMetaLabel(value, maxLength = 40) {
@@ -6995,9 +7364,10 @@ const PLAYER_TOP_ALLOWED_KEYS = [
     'scores', 'wellness'
 ];
 
-function _dropUnknownPlayerFields(playerList) {
+function _dropUnknownPlayerFields(playerList, isV2 = false) {
     if (!Array.isArray(playerList)) return;
     const allowed = new Set(PLAYER_TOP_ALLOWED_KEYS);
+    if (isV2) allowed.add('pitchFormHistory');
     playerList.forEach(p => {
         if (!p || typeof p !== 'object' || Array.isArray(p)) return;
         Object.keys(p).forEach(key => {
@@ -7006,28 +7376,29 @@ function _dropUnknownPlayerFields(playerList) {
     });
 }
 
-// runtime normalize + 타입 보정 + save
-function finalizeRestorePlayers(restoredPlayers) {
-    const prevPlayersSnapshot = typeof structuredClone === 'function'
-        ? structuredClone(players)
-        : JSON.parse(JSON.stringify(players));
-    const prevCurrentId = currentId;
+function _normalizeRestoredPlayers(restoredPlayers, isV2) {
     _normalizePlayerRuntimeState(restoredPlayers);
     _ensureWellnessShape(restoredPlayers);
-    let normalized = migratePlayerDates(restoredPlayers);
-    normalized = normalized.map(p => {
+    const normalized = migratePlayerDates(restoredPlayers);
+    normalized.forEach(p => {
         if (!p.type) p.type = '투수';
-        return p;
     });
-    _dropUnknownPlayerFields(normalized);
-    players = normalized;
+    _dropUnknownPlayerFields(normalized, isV2);
+    return normalized;
+}
+
+function finalizeRestorePlayers(restoredPlayers, isV2 = false) {
+    const prevPlayers = players;
+    const prevCurrentId = currentId;
+    players = _normalizeRestoredPlayers(restoredPlayers, isV2);
     currentId = null;
     if (!saveDB()) {
-        players = prevPlayersSnapshot;
+        players = prevPlayers;
         currentId = prevCurrentId;
         renderBackupStorageStatus();
         return;
     }
+    _closePitchForm();
     showScreen('s1');
     renderPlayerList();
     markBackupDone();
@@ -7035,11 +7406,6 @@ function finalizeRestorePlayers(restoredPlayers) {
 }
 
 const RESTORE_FILE_MAX_BYTES = 5 * 1024 * 1024;
-
-function _resetRestoreInput(event) {
-    const input = event && event.target;
-    if (input) input.value = '';
-}
 
 function _isLikelyJsonFile(file) {
     if (!file) return false;
@@ -7055,77 +7421,108 @@ function _isAllowedRestoreFileSize(file) {
     return file && file.size > 0 && file.size <= RESTORE_FILE_MAX_BYTES;
 }
 
+let _restoreReader = null;
+let _restoreRequest = 0;
+
+function _cancelRestoreRead() {
+    _restoreRequest += 1;
+    const reader = _restoreReader;
+    _restoreReader = null;
+    if (reader?.readyState === FileReader.LOADING) reader.abort();
+}
+
+function parseRestoreBackup(bytes) {
+    if (!bytes?.byteLength || bytes.byteLength > RESTORE_FILE_MAX_BYTES) {
+        return { error: '백업 파일이 비어 있거나 너무 큽니다. 5MB 이하의 JSON 파일을 선택해주세요.' };
+    }
+    let raw, parsed;
+    try {
+        const bom = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 2));
+        const encoding = bom[0] === 0xff && bom[1] === 0xfe ? 'utf-16le'
+            : bom[0] === 0xfe && bom[1] === 0xff ? 'utf-16be' : 'utf-8';
+        raw = new TextDecoder(encoding).decode(bytes);
+        parsed = JSON.parse(raw);
+    } catch (_) {
+        return { error: '백업 파일 형식이 올바르지 않습니다.' };
+    }
+    const backup = extractRestorePlayers(parsed);
+    if (!backup) return { error: '유효한 Baseball Lab 백업 파일이 아닙니다.' };
+    const validated = validateRestorePlayers(backup.players, backup.isV2);
+    if (validated.error) return validated;
+    if (backup.isV2) {
+        try {
+            new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+            if (!PitchForm.hasUniqueJsonKeys(raw)) throw new Error('Repeated JSON key');
+        } catch (_) {
+            return { error: '투구 폼 백업 JSON이 손상되어 복원할 수 없어요.' };
+        }
+    }
+    return { ...backup, players: validated.players };
+}
+
 function handleRestoreFile(event) {
     const file = event.target.files[0];
+    event.target.value = '';
+    _cancelRestoreRead();
     if (!file) return;
+    if (!_isLikelyJsonFile(file)) return customAlert('JSON 백업 파일만 복원할 수 있습니다.');
+    if (!_isAllowedRestoreFileSize(file)) return customAlert('백업 파일이 비어 있거나 너무 큽니다. 5MB 이하의 JSON 파일을 선택해주세요.');
 
-    if (!_isLikelyJsonFile(file)) {
-        customAlert('JSON 백업 파일만 복원할 수 있습니다.');
-        _resetRestoreInput(event);
-        return;
-    }
-
-    if (!_isAllowedRestoreFileSize(file)) {
-        customAlert('백업 파일이 비어 있거나 너무 큽니다. 5MB 이하의 JSON 파일을 선택해주세요.');
-        _resetRestoreInput(event);
-        return;
-    }
-
+    const request = _restoreRequest;
     const reader = new FileReader();
-    reader.onerror = function () {
+    _restoreReader = reader;
+    const fail = () => {
+        if (_restoreReader !== reader) return;
+        _restoreReader = null;
         customAlert('JSON 파일을 읽는 중 오류가 발생했습니다.');
-        _resetRestoreInput(event);
     };
-    reader.onload = function (e) {
-        const rawText = e && e.target ? e.target.result : '';
-        if (typeof rawText !== 'string' || rawText.trim() === '') {
-            customAlert('백업 파일이 비어 있거나 읽을 수 없습니다.');
-            _resetRestoreInput(event);
-            return;
-        }
-
-        let parsed;
-        try {
-            parsed = JSON.parse(rawText);
-        } catch (_) {
-            customAlert('백업 파일 형식이 올바르지 않습니다.');
-            _resetRestoreInput(event);
-            return;
-        }
-
-        const extracted = extractRestorePlayers(parsed);
-        if (!extracted) {
-            customAlert('유효한 Baseball Lab 백업 파일이 아닙니다.');
-            _resetRestoreInput(event);
-            return;
-        }
-
-        const validated = validateRestorePlayers(extracted.players);
-        if (validated.error) {
-            customAlert(validated.error);
-            _resetRestoreInput(event);
-            return;
-        }
-
-        const fileSizeLabel = _formatStorageSize(file.size);
-        const confirmMsg = buildRestoreConfirmMessage(validated.players, extracted.exportedAt, fileSizeLabel, extracted.appVersion, extracted.storageKey, extracted.legacy);
-        _resetRestoreInput(event);
-        customConfirm(confirmMsg, function () {
-            finalizeRestorePlayers(validated.players);
+    reader.onerror = fail;
+    reader.onload = () => {
+        if (_restoreReader !== reader) return;
+        _restoreReader = null;
+        const backup = parseRestoreBackup(reader.result);
+        if (backup.error) return customAlert(backup.error);
+        const confirmMsg = buildRestoreConfirmMessage(backup.players, backup.exportedAt, _formatStorageSize(file.size), backup.appVersion, backup.storageKey, backup.legacy);
+        customConfirm(confirmMsg, () => {
+            if (request !== _restoreRequest) return;
+            _cancelRestoreRead();
+            finalizeRestorePlayers(backup.players, backup.isV2);
         });
     };
-    reader.readAsText(file);
+    try {
+        reader.readAsArrayBuffer(file);
+    } catch (_) {
+        fail();
+    }
+}
+
+function _topOpenModal() {
+    const openModals = Array.from(document.querySelectorAll('.modal-overlay.active'));
+    return openModals.reduce((top, el) => {
+        if (!top) return el;
+        const zTop = parseInt(getComputedStyle(top).zIndex, 10) || 0;
+        const zEl = parseInt(getComputedStyle(el).zIndex, 10) || 0;
+        return zEl >= zTop ? el : top;
+    }, null);
 }
 
 function _handleGlobalModalKeydown(e) {
-    if (e.key !== 'Escape' || e.isComposing) return;
-    const openModals = Array.from(document.querySelectorAll('.modal-overlay.active'));
-    if (openModals.length === 0) return;
-    const modal = openModals.reduce((top, el) => {
-        const zTop = parseInt(getComputedStyle(top).zIndex, 10) || 0;
-        const zEl  = parseInt(getComputedStyle(el).zIndex, 10)  || 0;
-        return zEl >= zTop ? el : top;
-    });
+    if (!['Escape', 'Tab'].includes(e.key) || e.isComposing) return;
+    const modal = _topOpenModal();
+    if (!modal) return;
+    if (e.key === 'Tab') {
+        if (modal.id !== 'pitchFormModal') return;
+        const controls = [...modal.querySelectorAll('button:not(:disabled), summary, textarea')]
+            .filter(control => control.getClientRects().length > 0 && !control.closest('details:not([open]) :not(summary, summary *)'));
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        const active = document.activeElement;
+        if (!modal.contains(active) || (e.shiftKey ? active === first : active === last)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first)?.focus();
+        }
+        return;
+    }
     const control =
         modal.querySelector('.modal-close') ||
         modal.querySelector('#confirmCancelBtn') ||

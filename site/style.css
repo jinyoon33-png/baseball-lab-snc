@@ -2766,6 +2766,12 @@ input[type=range] {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
     padding: 12px 16px;
     cursor: pointer;
     gap: 8px;
@@ -2774,6 +2780,11 @@ input[type=range] {
 
 .player-row-header:hover {
     background: var(--bg-color);
+}
+
+.player-row-header:focus-visible {
+    outline: 2px solid var(--navy);
+    outline-offset: -3px;
 }
 
 .player-row-chevron {
@@ -2789,6 +2800,143 @@ input[type=range] {
 
 .player-row-detail.open {
     display: block;
+}
+
+.pitch-form-entry {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    margin-block: 12px;
+    padding: 10px 14px;
+    border: 1px solid transparent;
+    border-radius: var(--r-md);
+    background: var(--navy-bg);
+    color: var(--navy-2);
+    font: inherit;
+    font-weight: 700;
+    text-align: start;
+    cursor: pointer;
+}
+
+.pitch-form-entry:hover {
+    border-color: var(--navy);
+}
+
+.pitch-form-sheet {
+    max-width: 480px;
+    max-height: 90dvh;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+}
+
+.pitch-form-sheet [hidden] {
+    display: none;
+}
+
+.pitch-form-header {
+    padding-bottom: 12px;
+    margin-bottom: 14px;
+    align-items: flex-start;
+    gap: 12px;
+}
+
+.pitch-form-header .modal-close {
+    flex: 0 0 44px;
+    height: 44px;
+}
+
+.pitch-form-player {
+    color: var(--navy-2);
+    font-weight: 700;
+    margin: 4px 0 0;
+}
+
+.pitch-form-sheet h4 {
+    margin: 0 0 6px;
+    font-size: 1rem;
+}
+
+.pitch-form-help,
+.pitch-form-error {
+    margin: 0 0 12px;
+    font-size: 0.875rem;
+    line-height: 1.55;
+    color: var(--text-muted);
+}
+
+.pitch-form-error:not(:empty) {
+    padding: 10px 12px;
+    border-inline-start: 3px solid var(--danger);
+    border-radius: var(--r-md);
+    background: var(--danger-surface-soft);
+    color: var(--text-main);
+}
+
+.pitch-form-sheet [role="alert"]:empty,
+.pitch-form-sheet [role="status"]:empty {
+    margin: 0;
+}
+
+.pitch-form-sheet .btn {
+    min-height: 44px;
+}
+
+.pitch-form-records {
+    margin-top: 22px;
+}
+
+.pitch-form-record,
+.pitch-form-facts {
+    margin-block: 8px;
+    padding: 10px 12px;
+    border-radius: var(--r-lg);
+    background: var(--surface-2);
+}
+
+.pitch-form-record {
+    border: 1px solid var(--border);
+}
+
+.pitch-form-facts {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+    gap: 6px 12px;
+    font-size: 0.875rem;
+}
+
+.pitch-form-facts dt { color: var(--text-muted); }
+.pitch-form-facts dd { margin: 0; font-weight: 700; white-space: pre-wrap; }
+.pitch-form-record .btn { margin-top: 8px; }
+
+.pitch-form-sheet summary {
+    cursor: pointer;
+    color: var(--navy-2);
+    padding: 8px 0;
+    font-weight: 700;
+}
+
+#pitchFormSaveForm { margin-top: 12px; }
+#pitchFormNote { width: 100%; resize: vertical; }
+
+.pitch-form-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: 8px;
+    margin-top: 14px;
+}
+
+.pitch-form-sheet :focus-visible,
+.pitch-form-entry:focus-visible {
+    outline: 2px solid var(--navy);
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #pitchFormModal.active,
+    .pitch-form-sheet { animation: none; }
 }
 
 .player-risk-badge {

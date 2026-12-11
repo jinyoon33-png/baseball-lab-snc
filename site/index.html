@@ -321,7 +321,7 @@
                 <div id="backupSection" class="backup-section">
                     <div class="backup-section-title"><i data-lucide="shield"></i> 데이터 관리</div>
                     <div class="backup-caution-box">
-                        <p class="backup-section-help"><strong>백업 다운로드</strong>는 현재 선수 데이터를 JSON 파일로 저장합니다. <strong>백업 복원</strong>은 현재 저장된 모든 데이터를 선택한 백업 파일 내용으로 <strong>완전히 교체</strong>합니다. <strong>오래된 기록 정리</strong>는 180일 이전 훈련·워크로드 기록만 삭제하며 선수 정보와 퍼포먼스 기록은 유지합니다. 복원이나 정리 전에는 반드시 먼저 백업 다운로드를 실행하고, 공용 PC나 공용 저장소에는 백업 파일을 업로드하지 마세요.</p>
+                        <p class="backup-section-help"><strong>백업 다운로드</strong>는 선수 정보와 투구 폼 기록(코치 메모 포함)을 포함한 전체 데이터를 JSON으로 저장합니다. 투구 폼 기록이 있는 백업은 이 기능을 지원하는 앱에서만 복원할 수 있습니다. <strong>백업 복원</strong>은 현재 데이터를 <strong>완전히 교체</strong>합니다. <strong>오래된 기록 정리</strong>는 180일 이전 훈련·워크로드만 삭제합니다. 복원이나 정리 전에 백업하고, 공용 PC나 공용 저장소에 백업을 올리지 마세요.</p>
                     </div>
                     <p id="backupStorageStatus" class="backup-section-help backup-storage-status">저장 상태를 계산 중입니다.</p>
                     <div class="backup-actions">
@@ -338,7 +338,7 @@
                     <input type="file" id="backupRestoreInput" class="is-initially-hidden" accept=".json,application/json" data-backup-file-input="restore">
                     <div class="backup-danger-zone">
                         <div class="backup-danger-zone-title"><i data-lucide="alert-octagon"></i> 위험 작업</div>
-                        <p class="backup-danger-zone-help">앱 내 전체 선수·기록·워크로드 데이터를 한 번에 삭제합니다. <strong>복구하려면 미리 받아 둔 백업 파일이 필요</strong>합니다. 초기화 전에 백업 다운로드를 먼저 실행하세요.</p>
+                        <p class="backup-danger-zone-help">투구 폼 기록을 포함한 앱 내 모든 선수 데이터를 삭제합니다. <strong>복구하려면 미리 받아 둔 백업 파일이 필요</strong>합니다.</p>
                         <button id="backupResetBtn" class="btn btn-danger" data-backup-action="reset-all">
                             <i data-lucide="trash-2"></i> 전체 데이터 초기화
                         </button>
@@ -932,6 +932,47 @@
         </div>
     </div>
 
+    <div id="pitchFormModal" class="modal-overlay modal-z-1500" role="dialog" aria-modal="true" aria-labelledby="pitchFormTitle">
+        <div class="modal-content pitch-form-sheet">
+            <div class="modal-header pitch-form-header">
+                <div>
+                    <h3 id="pitchFormTitle" class="modal-title">투구 폼 기록</h3>
+                    <p id="pitchFormPlayer" class="pitch-form-player"></p>
+                </div>
+                <button type="button" class="modal-close" aria-label="투구 폼 기록 닫기" data-pitch-form-action="close">&times;</button>
+            </div>
+            <p id="pitchFormError" class="pitch-form-error" role="alert"></p>
+            <p id="pitchFormStatus" class="pitch-form-help" role="status"></p>
+            <section id="pitchFormHistory">
+                <p class="pitch-form-help">선택한 요약만 이 기기에 저장해요. 영상은 가져오지 않아요.</p>
+                <button type="button" id="pitchFormChooseBtn" class="btn btn-primary btn-block" data-pitch-form-action="choose">요약 가져오기</button>
+                <input type="file" id="pitchFormFileInput" hidden accept=".json,application/json">
+                <div id="pitchFormRecords" class="pitch-form-records"></div>
+            </section>
+            <section id="pitchFormPreview" hidden aria-labelledby="pitchFormPreviewTitle">
+                <h4 id="pitchFormPreviewTitle" tabindex="-1">이 선수에게 저장할까요?</h4>
+                <p class="pitch-form-help">위 선수와 아래 내용을 확인해 주세요. 가져온 값은 참고용이며 훈련에 반영하지 않아요.</p>
+                <div id="pitchFormPreviewFacts"></div>
+                <form id="pitchFormSaveForm">
+                    <label class="form-label" for="pitchFormNote">코치 메모 (선택, 최대 200자)</label>
+                    <textarea id="pitchFormNote" class="form-control" maxlength="200" rows="2"></textarea>
+                    <div class="pitch-form-actions">
+                        <button type="button" class="btn btn-outline" data-pitch-form-action="back">취소</button>
+                        <button type="submit" id="pitchFormSaveBtn" class="btn btn-primary">기록 저장</button>
+                    </div>
+                </form>
+            </section>
+            <section id="pitchFormDelete" hidden aria-labelledby="pitchFormDeleteTitle">
+                <h4 id="pitchFormDeleteTitle">이 기록을 삭제할까요?</h4>
+                <p id="pitchFormDeleteText" class="pitch-form-help"></p>
+                <div class="pitch-form-actions">
+                    <button type="button" id="pitchFormDeleteCancelBtn" class="btn btn-outline" data-pitch-form-action="back">취소</button>
+                    <button type="button" id="pitchFormDeleteBtn" class="btn btn-danger" data-pitch-form-action="confirm-delete">기록 삭제</button>
+                </div>
+            </section>
+        </div>
+    </div>
+
     <!-- Alert Modal -->
     <div id="alertModal" class="modal-overlay modal-z-2000">
         <div class="modal-content alert-modal-content">
@@ -1159,6 +1200,7 @@
     </div>
 
     <script src="data.js"></script>
+    <script src="pitch-form.js"></script>
     <script src="app.js"></script>
 </body>
 
